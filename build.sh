@@ -35,17 +35,42 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
 echo "==> 编译"
-swiftc \
-  -O \
-  -whole-module-optimization \
-  -target arm64-apple-macosx13.0 \
-  -sdk "$(xcrun --show-sdk-path --sdk macosx)" \
-  -framework SwiftUI \
-  -framework AppKit \
-  -framework Vision \
-  -framework CoreImage \
-  -o "$APP/Contents/MacOS/$EXEC_NAME" \
-  "$ROOT/Sources/"*.swift
+# 同时编 arm64 与 x86_64，再合成通用二进制，
+# 这样 Intel Mac 和 Apple Silicon 都能直接跑。
+SDK="$(xcrun --show-sdk-path --sdk macosx)"
+SWIFT_FLAGS=(
+  -O
+  -whole-module-optimization
+  -sdk "$SDK"
+  -framework SwiftUI
+  -framework AppKit
+  -framework Vision
+  -framework CoreImage
+)
+
+TMP_BIN="$BUILD/bin"
+mkdir -p "$TMP_BIN"
+
+ARCHS=""
+if swiftc -target arm64-apple-macosx13.0 "${SWIFT_FLAGS[@]}" \
+     -o "$TMP_BIN/$EXEC_NAME-arm64" "$ROOT/Sources/"*.swift 2>/dev/null; then
+  ARCHS="$ARCHS $TMP_BIN/$EXEC_NAME-arm64"
+  echo "    arm64  ✓"
+fi
+if swiftc -target x86_64-apple-macosx13.0 "${SWIFT_FLAGS[@]}" \
+     -o "$TMP_BIN/$EXEC_NAME-x86_64" "$ROOT/Sources/"*.swift 2>/dev/null; then
+  ARCHS="$ARCHS $TMP_BIN/$EXEC_NAME-x86_64"
+  echo "    x86_64 ✓"
+fi
+
+if [ -z "$ARCHS" ]; then
+  echo "❌ 编译失败" >&2
+  exit 1
+fi
+
+lipo -create $ARCHS -output "$APP/Contents/MacOS/$EXEC_NAME"
+rm -rf "$TMP_BIN"
+lipo -info "$APP/Contents/MacOS/$EXEC_NAME"
 
 echo "==> 打包"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
